@@ -225,4 +225,82 @@ describe('useWikiPulse', () => {
     // No new WebSocket opened after unmount
     expect(MockWebSocket.instances).toHaveLength(2)
   })
+
+  it('escalates exponential backoff when connections open and immediately close', () => {
+    renderHook(() => useWikiPulse({ wsUrl: 'ws://localhost:8000/ws' }))
+
+    const expectedDelays = [1000, 2000, 4000, 8000, 15000, 15000]
+    for (let i = 0; i < expectedDelays.length; i += 1) {
+      const currentWs = MockWebSocket.instances[i]
+      act(() => {
+        currentWs.emitOpen()
+        currentWs.emitClose()
+      })
+
+      const delay = expectedDelays[i]
+      act(() => {
+        vi.advanceTimersByTime(delay - 1)
+      })
+      expect(MockWebSocket.instances).toHaveLength(i + 1)
+
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(MockWebSocket.instances).toHaveLength(i + 2)
+    }
+  })
+
+  it('resets backoff only after remaining stably connected for 30 seconds and clears stability timer on unmount', () => {
+    const { result, unmount } = renderHook(() => useWikiPulse({ wsUrl: 'ws://localhost:8000/ws' }))
+
+    // Two short-lived open -> close cycles escalate backoff (1000ms, then 2000ms)
+    act(() => {
+      MockWebSocket.instances[0].emitOpen()
+      MockWebSocket.instances[0].emitClose()
+    })
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    act(() => {
+      MockWebSocket.instances[1].emitOpen()
+      MockWebSocket.instances[1].emitClose()
+    })
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(MockWebSocket.instances).toHaveLength(3)
+
+    // Third connection stays open for 30s -> resets backoff back to 1000ms
+    const stableWs = MockWebSocket.instances[2]
+    act(() => {
+      stableWs.emitOpen()
+    })
+    expect(result.current.connectionState).toBe('connected')
+
+    act(() => {
+      vi.advanceTimersByTime(30000)
+    })
+
+    act(() => {
+      stableWs.emitClose()
+    })
+    act(() => {
+      vi.advanceTimersByTime(999)
+    })
+    expect(MockWebSocket.instances).toHaveLength(3)
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(MockWebSocket.instances).toHaveLength(4)
+
+    // Unmount while stability timer is active clears all timers without leaking reconnects
+    act(() => {
+      MockWebSocket.instances[3].emitOpen()
+    })
+    unmount()
+    act(() => {
+      vi.advanceTimersByTime(60000)
+    })
+    expect(MockWebSocket.instances).toHaveLength(4)
+  })
 })

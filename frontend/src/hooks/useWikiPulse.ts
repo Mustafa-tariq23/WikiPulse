@@ -14,6 +14,7 @@ const DEFAULT_WS_URL = 'ws://localhost:8000/ws'
 const DEFAULT_MAX_EDITS = 200
 const INITIAL_RECONNECT_MS = 1000
 const MAX_RECONNECT_MS = 15000
+const STABLE_CONNECTION_MS = 30000
 
 export interface UseWikiPulseOptions {
   wsUrl?: string
@@ -98,11 +99,19 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
   useEffect(() => {
     let disposed = false
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let stabilityTimer: ReturnType<typeof setTimeout> | null = null
 
-    const clearTimer = () => {
+    const clearReconnectTimer = () => {
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer)
         reconnectTimer = null
+      }
+    }
+
+    const clearStabilityTimer = () => {
+      if (stabilityTimer !== null) {
+        clearTimeout(stabilityTimer)
+        stabilityTimer = null
       }
     }
 
@@ -120,11 +129,18 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
           ws.close()
           return
         }
-        reconnectAttemptRef.current = 0
         setConnectionState('connected')
         if (selectedWikiRef.current !== null) {
           sendFilterOverSocket(ws, selectedWikiRef.current)
         }
+        // Only reset exponential backoff after the connection remains stable.
+        clearStabilityTimer()
+        stabilityTimer = setTimeout(() => {
+          stabilityTimer = null
+          if (!disposed) {
+            reconnectAttemptRef.current = 0
+          }
+        }, STABLE_CONNECTION_MS)
       }
 
       ws.onmessage = (event: MessageEvent) => {
@@ -180,6 +196,7 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
       }
 
       ws.onclose = () => {
+        clearStabilityTimer()
         if (wsRef.current === ws) {
           wsRef.current = null
         }
@@ -194,7 +211,7 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
         setReconnectCount((c) => c + 1)
         setConnectionState('reconnecting')
 
-        clearTimer()
+        clearReconnectTimer()
         reconnectTimer = setTimeout(connect, delayMs)
       }
     }
@@ -203,7 +220,8 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
 
     return () => {
       disposed = true
-      clearTimer()
+      clearReconnectTimer()
+      clearStabilityTimer()
       const current = wsRef.current
       wsRef.current = null
       if (current) {
