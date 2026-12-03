@@ -69,12 +69,23 @@ class PulseSummaryService:
         """Return the latest cached PulseSummary, if any."""
         return self._latest_summary
 
-    def _build_payload(
+    def _filter_window_edits(
         self,
         stats: StatsSnapshot,
         recent_edits: list[NormalizedEdit],
+    ) -> list[NormalizedEdit]:
+        """Return recent edits falling within `stats`'s 5-minute window, preserving order."""
+        if stats.as_of <= 0:
+            return []
+        cutoff = stats.as_of - stats.top_pages_window_seconds
+        return [edit for edit in recent_edits if edit.timestamp > cutoff]
+
+    def _build_payload(
+        self,
+        stats: StatsSnapshot,
+        eligible_edits: list[NormalizedEdit],
     ) -> str:
-        wiki_counts = Counter(edit.wiki for edit in recent_edits)
+        wiki_counts = Counter(edit.wiki for edit in eligible_edits)
         sample_limit = self._settings.summary_recent_sample_limit
         max_chars = self._settings.ai_max_comment_chars
 
@@ -87,7 +98,7 @@ class PulseSummaryService:
                 "length_delta": edit.length_delta,
                 "comment": _truncate(edit.comment, max_chars) if edit.comment else "",
             }
-            for edit in recent_edits[:sample_limit]
+            for edit in eligible_edits[:sample_limit]
         ]
 
         data = {
@@ -129,8 +140,9 @@ class PulseSummaryService:
             now_int = int(self._clock())
             stats = self._stats_provider()
             recent_edits = self._recent_edits_provider()
+            eligible_edits = self._filter_window_edits(stats, recent_edits)
 
-            if stats.edits_last_5m == 0 and not recent_edits:
+            if stats.edits_last_5m == 0 and not eligible_edits:
                 if self._latest_summary is not None and self._latest_summary.status == "empty":
                     return self._latest_summary
                 return await self._publish(
@@ -161,7 +173,7 @@ class PulseSummaryService:
                 logger.info("Summary hourly budget reached; preserving existing summary")
                 return self._latest_summary
 
-            user_payload = self._build_payload(stats, recent_edits)
+            user_payload = self._build_payload(stats, eligible_edits)
             self._hour_calls.append(now_f)
 
             try:

@@ -32,15 +32,21 @@ def _make_stats(epm: int = 12, edits_5m: int = 45) -> StatsSnapshot:
     )
 
 
-def _make_edit(idx: int = 1, comment: str = "Updated citations") -> NormalizedEdit:
+def _make_edit(
+    idx: int = 1,
+    comment: str = "Updated citations",
+    *,
+    wiki: str | None = None,
+    timestamp: int | None = None,
+) -> NormalizedEdit:
     return NormalizedEdit(
         event_id=f"sum-ev-{idx}",
         type="edit",
-        wiki="enwiki" if idx % 2 else "frwiki",
+        wiki=wiki or ("enwiki" if idx % 2 else "frwiki"),
         title="Artificial intelligence",
         user="Editor1",
         comment=comment,
-        timestamp=1_794_996_000 + idx,
+        timestamp=timestamp if timestamp is not None else 1_794_996_000 + idx,
         length_old=1000,
         length_new=1050,
         length_delta=50,
@@ -300,5 +306,95 @@ def test_gemini_client_handles_http_errors_429_and_never_leaks_key() -> None:
                 assert "cooldown" in str(exc).lower()
         finally:
             await client.aclose()
+
+    asyncio.run(run_test())
+
+
+def test_pulse_summary_filters_sample_and_wiki_distribution_to_5m_window() -> None:
+    async def run_test() -> None:
+        captured_json: list[dict[str, object]] = []
+
+        class CapturingClient(UnavailableLLMClient):
+            @property
+            def is_available(self) -> bool:
+                return True
+
+            async def generate_json(self, *, system_prompt: str, user_payload: str, schema: type) -> object:
+                inner = user_payload.split("<UNTRUSTED_ACTIVITY_DATA>\n", 1)[1].split(
+                    "\n</UNTRUSTED_ACTIVITY_DATA>", 1
+                )[0]
+                captured_json.append(json.loads(inner))
+                return schema.model_validate({"summary": "Filtered window summary."})
+
+        as_of = 1_794_996_600
+        # Eligible (> as_of - 300 = 1_794_996_300), newest-first
+        e_new_1 = _make_edit(1, comment="newest", wiki="enwiki", timestamp=as_of - 10)
+        e_new_2 = _make_edit(2, comment="second", wiki="enwiki", timestamp=as_of - 100)
+        e_new_3 = _make_edit(3, comment="third", wiki="frwiki", timestamp=as_of - 299)
+        # Stale (<= as_of - 300): must be excluded from both sample and wiki_distribution
+        e_boundary = _make_edit(4, comment="exact-300s-stale", wiki="dewiki", timestamp=as_of - 300)
+        e_old = _make_edit(5, comment="very-old-stale", wiki="eswiki", timestamp=as_of - 500)
+
+        service = PulseSummaryService(
+            Settings(stream_source="none", summary_recent_sample_limit=2),
+            CapturingClient(),  # type: ignore[arg-type]
+            stats_provider=lambda: StatsSnapshot(
+                edits_per_minute=1,
+                edits_last_5m=3,
+                epm_history=[],
+                top_pages=[],
+                active_wikis=["enwiki", "frwiki"],
+                as_of=as_of,
+            ),
+            recent_edits_provider=lambda: [e_new_1, e_new_2, e_new_3, e_boundary, e_old],
+            on_summary=lambda _: None,
+            clock=lambda: float(as_of),
+        )
+
+        res = await service.refresh_once()
+        assert res is not None and res.status == "ready"
+        payload = captured_json[0]
+        assert payload["wiki_distribution"] == {"enwiki": 2, "frwiki": 1}
+        assert [item["comment"] for item in payload["recent_edit_sample"]] == ["newest", "second"]  # type: ignore[index]
+
+    asyncio.run(run_test())
+
+
+def test_pulse_summary_stale_buffer_only_treated_as_empty() -> None:
+    async def run_test() -> None:
+        calls = 0
+
+        class CountingClient(UnavailableLLMClient):
+            @property
+            def is_available(self) -> bool:
+                return True
+
+            async def generate_json(self, **kwargs: object) -> object:
+                nonlocal calls
+                calls += 1
+                raise AssertionError("Should not call LLM when only stale >5m events exist")
+
+        as_of = 1_794_996_600
+        stale_edit = _make_edit(1, comment="stale", wiki="dewiki", timestamp=as_of - 400)
+        service = PulseSummaryService(
+            Settings(stream_source="none"),
+            CountingClient(),  # type: ignore[arg-type]
+            stats_provider=lambda: StatsSnapshot(
+                edits_per_minute=0,
+                edits_last_5m=0,
+                epm_history=[],
+                top_pages=[],
+                active_wikis=[],
+                as_of=as_of,
+            ),
+            recent_edits_provider=lambda: [stale_edit],
+            on_summary=lambda _: None,
+            clock=lambda: float(as_of),
+        )
+
+        res = await service.refresh_once()
+        assert res is not None
+        assert res.status == "empty"
+        assert calls == 0
 
     asyncio.run(run_test())

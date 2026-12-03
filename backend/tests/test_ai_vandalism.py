@@ -6,7 +6,7 @@ import asyncio
 import json
 
 from app.ai.client import LLMInvalidResponseError, UnavailableLLMClient
-from app.ai.vandalism import VandalismAssessmentService, detect_suspicious_signals
+from app.ai.vandalism import PageBurstTracker, VandalismAssessmentService, detect_suspicious_signals
 from app.config import Settings
 from app.models import NormalizedEdit, VandalismAssessment
 
@@ -256,3 +256,35 @@ def test_vandalism_per_minute_rate_limit_enforced() -> None:
         assert len(llm.calls) == 2
 
     asyncio.run(run_test())
+
+
+def test_page_burst_tracker_handles_out_of_order_timestamps_and_expiration() -> None:
+    tracker = PageBurstTracker(window_seconds=60, max_pages=10)
+
+    # 1. Newer event at t=1100, then stale out-of-order event at t=1040 (exactly 60s old -> expired)
+    #    followed by t=1090 and t=1095 -> only 3 active edits, must NOT trigger 4-edit burst
+    assert "unusual_repeated_editing" not in detect_suspicious_signals(
+        _make_edit("b1", timestamp=1100), burst_tracker=tracker
+    )
+    assert "unusual_repeated_editing" not in detect_suspicious_signals(
+        _make_edit("b2", timestamp=1040), burst_tracker=tracker
+    )
+    assert "unusual_repeated_editing" not in detect_suspicious_signals(
+        _make_edit("b3", timestamp=1090), burst_tracker=tracker
+    )
+    assert "unusual_repeated_editing" not in detect_suspicious_signals(
+        _make_edit("b4", timestamp=1095), burst_tracker=tracker
+    )
+
+    # 2. Out-of-order earlier event at t=1050 was pushed before t=1100; when t=1120 arrives,
+    #    cutoff becomes 1060 so t=1050 expires cleanly and only t=1090, t=1095, t=1100, t=1120 remain
+    tracker2 = PageBurstTracker(window_seconds=60, max_pages=10)
+    assert detect_suspicious_signals(_make_edit("c1", timestamp=1100), burst_tracker=tracker2) == []
+    assert detect_suspicious_signals(_make_edit("c2", timestamp=1050), burst_tracker=tracker2) == []
+    assert detect_suspicious_signals(_make_edit("c3", timestamp=1090), burst_tracker=tracker2) == []
+    # Now 1120 pushes out 1050 (<= 1060), leaving 3 events -> no burst yet!
+    assert detect_suspicious_signals(_make_edit("c4", timestamp=1120), burst_tracker=tracker2) == []
+    # A 4th active edit within (1060, 1120] triggers unusual_repeated_editing
+    assert "unusual_repeated_editing" in detect_suspicious_signals(
+        _make_edit("c5", timestamp=1115), burst_tracker=tracker2
+    )

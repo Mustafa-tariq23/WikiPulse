@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict, deque
+import heapq
 import inspect
 import json
 import logging
@@ -59,31 +60,41 @@ def _truncate(value: str, max_chars: int) -> str:
 
 
 class PageBurstTracker:
-    """Bounded sliding-window tracker for unusual repeated non-bot edits to a page."""
+    """Bounded min-heap sliding-window tracker for repeated non-bot edits to a page."""
 
-    def __init__(self, *, window_seconds: int = _BURST_WINDOW_SECONDS, max_pages: int = _MAX_TRACKED_BURST_PAGES) -> None:
+    def __init__(
+        self,
+        *,
+        window_seconds: int = _BURST_WINDOW_SECONDS,
+        max_pages: int = _MAX_TRACKED_BURST_PAGES,
+    ) -> None:
         self._window_seconds = window_seconds
         self._max_pages = max_pages
-        self._pages: OrderedDict[tuple[str, str], deque[int]] = OrderedDict()
+        self._pages: OrderedDict[tuple[str, str], tuple[list[int], int]] = OrderedDict()
 
     def record_and_count(self, wiki: str, title: str, timestamp: int) -> int:
         key = (wiki, title)
-        timestamps = self._pages.get(key)
-        if timestamps is None:
-            timestamps = deque()
-            self._pages[key] = timestamps
+        entry = self._pages.get(key)
+        if entry is None:
+            heap: list[int] = []
+            next_max = timestamp
         else:
+            heap, prev_max = entry
+            next_max = max(prev_max, timestamp)
             self._pages.move_to_end(key)
 
-        timestamps.append(timestamp)
-        cutoff = timestamp - self._window_seconds
-        while timestamps and timestamps[0] <= cutoff:
-            timestamps.popleft()
+        cutoff = next_max - self._window_seconds
+        if timestamp > cutoff:
+            heapq.heappush(heap, timestamp)
 
+        while heap and heap[0] <= cutoff:
+            heapq.heappop(heap)
+
+        self._pages[key] = (heap, next_max)
         while len(self._pages) > self._max_pages:
             self._pages.popitem(last=False)
 
-        return len(timestamps)
+        return len(heap)
 
 
 def detect_suspicious_signals(
