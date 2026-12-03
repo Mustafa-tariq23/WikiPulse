@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
+
+TimestampSource = Literal["event_timestamp", "meta_dt", "ingest_time"]
 
 
 class NormalizedEdit(BaseModel):
@@ -19,6 +23,7 @@ class NormalizedEdit(BaseModel):
     comment: str = ""
     namespace: int = 0
     timestamp: int
+    timestamp_source: TimestampSource = "event_timestamp"
     bot: bool = False
     minor: bool = False
     length_old: int | None = None

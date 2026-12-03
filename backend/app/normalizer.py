@@ -14,11 +14,13 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from app.models import NormalizedEdit, NormalizerStats
+from app.models import NormalizedEdit, NormalizerStats, TimestampSource
 
 logger = logging.getLogger(__name__)
 
 _MS_THRESHOLD = 100_000_000_000  # 1e11: distinguishes 13-digit ms from 10-digit epoch seconds
+_MAX_EPOCH_SECONDS = 4_102_444_800  # 2100-01-01T00:00:00Z upper sanity bound
+_MAX_EPOCH_MS = _MAX_EPOCH_SECONDS * 1000
 _SPECIAL_DOMAINS = {
     "commons.wikimedia.org": "commonswiki",
     "www.wikidata.org": "wikidatawiki",
@@ -76,29 +78,55 @@ def _parse_iso_dt(dt_value: Any) -> int | None:
     return int(parsed.timestamp())
 
 
+def _parse_numeric_timestamp(ts_raw: Any) -> int | None:
+    """Parse an int or float epoch timestamp (seconds or milliseconds) safely.
+
+    Rejects booleans, negative values, NaN, infinities, and out-of-range values
+    without casting large ints to float (preventing OverflowError).
+    """
+    if isinstance(ts_raw, bool):
+        return None
+    if isinstance(ts_raw, int):
+        if ts_raw < 0:
+            return None
+        if ts_raw <= _MAX_EPOCH_SECONDS:
+            return ts_raw
+        if _MS_THRESHOLD < ts_raw <= _MAX_EPOCH_MS:
+            return ts_raw // 1000
+        return None
+    if isinstance(ts_raw, float):
+        if not math.isfinite(ts_raw) or ts_raw < 0:
+            return None
+        if ts_raw <= _MAX_EPOCH_SECONDS:
+            return int(ts_raw)
+        if _MS_THRESHOLD < ts_raw <= _MAX_EPOCH_MS:
+            return int(ts_raw // 1000)
+        return None
+    return None
+
+
 def _normalize_timestamp(
     raw: dict[str, Any],
     *,
     mode: Literal["live", "replay"],
     clock: Callable[[], float],
-    last_watermark: int | None,
-) -> int | None:
+) -> tuple[int | None, TimestampSource | None]:
     """Resolve event timestamp via numeric timestamp -> meta.dt -> mode-specific fallback."""
-    ts_raw = raw.get("timestamp")
-    if isinstance(ts_raw, (int, float)) and not isinstance(ts_raw, bool):
-        if math.isfinite(ts_raw) and ts_raw >= 0:
-            return int(ts_raw // 1000) if ts_raw > _MS_THRESHOLD else int(ts_raw)
+    numeric_ts = _parse_numeric_timestamp(raw.get("timestamp"))
+    if numeric_ts is not None:
+        return numeric_ts, "event_timestamp"
 
     meta = raw.get("meta")
     if isinstance(meta, dict):
         from_meta = _parse_iso_dt(meta.get("dt"))
         if from_meta is not None:
-            return from_meta
+            return from_meta, "meta_dt"
 
-    # Final fallback differs by mode so replay remains deterministic without wall-clock drift.
+    # Live mode falls back to ingest clock; replay mode drops un-timestamped events
+    # rather than reusing an earlier event's timestamp.
     if mode == "live":
-        return int(clock())
-    return last_watermark
+        return int(clock()), "ingest_time"
+    return None, None
 
 
 def _extract_event_id(raw: dict[str, Any]) -> tuple[str, bool]:
@@ -216,16 +244,21 @@ class EventNormalizer:
         )
 
     def _is_duplicate(self, event_id: str) -> bool:
-        """Check and update bounded LRU cache of seen event IDs."""
+        """Check whether event_id is already in the bounded LRU deduplication cache."""
         if not self._deduplicate:
             return False
         if event_id in self._seen_ids:
             self._seen_ids.move_to_end(event_id)
             return True
+        return False
+
+    def _record_seen_id(self, event_id: str) -> None:
+        """Record a validated event_id in the bounded LRU deduplication cache."""
+        if not self._deduplicate:
+            return
         self._seen_ids[event_id] = None
         if len(self._seen_ids) > self._max_seen_ids:
             self._seen_ids.popitem(last=False)
-        return False
 
     def normalize_line(self, raw_line: str) -> NormalizedEdit | None:
         """Parse a raw JSON line and normalize it, returning None on blank/invalid input."""
@@ -253,27 +286,17 @@ class EventNormalizer:
             logger.warning("Skipping event missing required 'type' field")
             return None
 
-        timestamp = _normalize_timestamp(
+        timestamp, timestamp_source = _normalize_timestamp(
             payload,
             mode=self._mode,
             clock=self._clock,
-            last_watermark=self._last_watermark,
         )
-        if timestamp is None:
+        if timestamp is None or timestamp_source is None:
             self._missing_timestamp_dropped += 1
-            logger.warning("Dropping replay event missing timestamp and meta.dt before watermark")
+            logger.warning("Dropping replay event missing valid timestamp and meta.dt")
             return None
-        if self._last_watermark is None or timestamp > self._last_watermark:
-            self._last_watermark = timestamp
 
         event_id, was_generated = _extract_event_id(payload)
-        if was_generated:
-            self._generated_ids += 1
-
-        if self._is_duplicate(event_id):
-            self._duplicates += 1
-            return None
-
         raw_comment = payload.get("comment")
         comment = raw_comment.replace("\x00", "") if isinstance(raw_comment, str) else ""
 
@@ -292,6 +315,7 @@ class EventNormalizer:
                 comment=comment,
                 namespace=namespace if namespace is not None else 0,
                 timestamp=timestamp,
+                timestamp_source=timestamp_source,
                 bot=_normalize_bool(payload.get("bot"), default=False),
                 minor=_normalize_bool(payload.get("minor"), default=False),
                 length_old=length_old,
@@ -307,5 +331,14 @@ class EventNormalizer:
             logger.warning("Skipping event failing model validation: %s", exc)
             return None
 
+        if self._is_duplicate(edit.event_id):
+            self._duplicates += 1
+            return None
+
+        self._record_seen_id(edit.event_id)
+        if was_generated:
+            self._generated_ids += 1
+        if self._last_watermark is None or edit.timestamp > self._last_watermark:
+            self._last_watermark = edit.timestamp
         self._processed += 1
         return edit

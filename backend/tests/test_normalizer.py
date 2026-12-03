@@ -5,6 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
+import app.normalizer as normalizer_module
 from app.normalizer import EventNormalizer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -151,13 +155,18 @@ def test_missing_optional_and_core_fields_fallbacks() -> None:
 
 
 def test_millisecond_and_fallback_timestamps() -> None:
-    # 1. Millisecond timestamp normalization
+    # 1. Numeric seconds & millisecond timestamp normalization report event_timestamp
     norm_ms = EventNormalizer()
-    ms_edit = norm_ms.normalize_dict(_base_event(timestamp=1794996015000))
+    sec_edit = norm_ms.normalize_dict(_base_event(meta={"id": "sec-1"}, timestamp=1794996000))
+    ms_edit = norm_ms.normalize_dict(_base_event(meta={"id": "ms-1"}, timestamp=1794996015000))
+    assert sec_edit is not None
+    assert sec_edit.timestamp == 1794996000
+    assert sec_edit.timestamp_source == "event_timestamp"
     assert ms_edit is not None
     assert ms_edit.timestamp == 1794996015
+    assert ms_edit.timestamp_source == "event_timestamp"
 
-    # 2. Missing/invalid timestamp resolves from meta.dt before clock
+    # 2. Missing/invalid timestamp resolves from meta.dt before clock and reports meta_dt
     clock_called = False
 
     def fail_if_called() -> float:
@@ -171,6 +180,7 @@ def test_millisecond_and_fallback_timestamps() -> None:
     dt_edit = norm_dt.normalize_dict(no_ts_payload)
     assert dt_edit is not None
     assert dt_edit.timestamp == 1794996000
+    assert dt_edit.timestamp_source == "meta_dt"
     assert clock_called is False
 
     bad_ts_payload = _base_event(
@@ -180,6 +190,7 @@ def test_millisecond_and_fallback_timestamps() -> None:
     bad_ts_edit = norm_dt.normalize_dict(bad_ts_payload)
     assert bad_ts_edit is not None
     assert bad_ts_edit.timestamp == 1794996060
+    assert bad_ts_edit.timestamp_source == "meta_dt"
     assert clock_called is False
 
     # 3. Live mode falls back to clock() when both timestamp and meta.dt are missing
@@ -187,18 +198,97 @@ def test_millisecond_and_fallback_timestamps() -> None:
     live_edit = norm_live.normalize_dict({"meta": {"id": "live-no-ts"}, "type": "edit", "title": "A"})
     assert live_edit is not None
     assert live_edit.timestamp == 1700000123
+    assert live_edit.timestamp_source == "ingest_time"
 
-    # 4. Replay mode drops if no watermark exists yet, then uses watermark deterministically
+
+def test_replay_missing_timestamp_dropped_before_and_after_valid_events() -> None:
     norm_replay = EventNormalizer(mode="replay", clock=lambda: 9999999999.0)
-    dropped = norm_replay.normalize_dict({"meta": {"id": "replay-early"}, "type": "edit", "title": "A"})
-    assert dropped is None
+
+    # Missing both timestamp and meta.dt BEFORE any valid event -> dropped
+    dropped_before = norm_replay.normalize_dict({"meta": {"id": "replay-early"}, "type": "edit", "title": "A"})
+    assert dropped_before is None
     assert norm_replay.stats.missing_timestamp_dropped == 1
 
-    seed = norm_replay.normalize_dict(_base_event(timestamp=1794996200))
+    # Valid event establishes a watermark
+    seed = norm_replay.normalize_dict(_base_event(meta={"id": "replay-seed"}, timestamp=1794996200))
     assert seed is not None
-    replayed = norm_replay.normalize_dict({"meta": {"id": "replay-no-ts"}, "type": "edit", "title": "B"})
-    assert replayed is not None
-    assert replayed.timestamp == 1794996200
+    assert seed.timestamp_source == "event_timestamp"
+
+    # Missing both timestamp and meta.dt AFTER valid event -> STILL dropped (never reuses watermark)
+    dropped_after = norm_replay.normalize_dict({"meta": {"id": "replay-after"}, "type": "edit", "title": "B"})
+    assert dropped_after is None
+    assert norm_replay.stats.missing_timestamp_dropped == 2
+    assert norm_replay.stats.processed == 1
+
+    # Invalid numeric timestamp + valid meta.dt in replay mode -> uses meta.dt
+    invalid_num_valid_dt = norm_replay.normalize_dict(
+        _base_event(
+            meta={"id": "replay-meta-dt", "dt": "2026-11-18T10:05:00Z"},
+            timestamp="not-numeric",
+        )
+    )
+    assert invalid_num_valid_dt is not None
+    assert invalid_num_valid_dt.timestamp == 1794996300
+    assert invalid_num_valid_dt.timestamp_source == "meta_dt"
+
+
+def test_numeric_timestamp_rejects_nan_inf_negative_bool_and_huge_ints() -> None:
+    norm = EventNormalizer(mode="replay")
+    invalid_values: list[object] = [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        -1,
+        -1794996000.0,
+        True,
+        False,
+        10**400,  # would raise OverflowError if cast to float
+        10**20,   # above _MAX_EPOCH_MS
+        5_000_000_000,  # > year 2100 in seconds, below ms threshold
+    ]
+    for idx, bad_ts in enumerate(invalid_values):
+        res = norm.normalize_dict({"meta": {"id": f"bad-num-{idx}"}, "type": "edit", "timestamp": bad_ts})
+        assert res is None, f"Expected rejection for timestamp={bad_ts!r}"
+    assert norm.stats.missing_timestamp_dropped == len(invalid_values)
+    assert norm.stats.processed == 0
+
+    # Invalid numeric timestamp with valid meta.dt still falls back to meta.dt cleanly without OverflowError
+    recovered = norm.normalize_dict(
+        _base_event(
+            meta={"id": "huge-int-with-dt", "dt": "2026-11-18T10:02:00Z"},
+            timestamp=10**400,
+        )
+    )
+    assert recovered is not None
+    assert recovered.timestamp == 1794996120
+    assert recovered.timestamp_source == "meta_dt"
+
+
+def test_malformed_event_does_not_poison_deduplication_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    norm = EventNormalizer()
+    shared_id = "reuse-after-malformed-1"
+
+    # 1. Missing type fails before validation/dedup
+    assert norm.normalize_dict({"meta": {"id": shared_id}, "timestamp": 1794996000}) is None
+
+    # 2. ValidationError during NormalizedEdit construction also must not insert into _seen_ids
+    real_model = normalizer_module.NormalizedEdit
+
+    def fail_once(*args: object, **kwargs: object) -> object:
+        raise ValidationError.from_exception_data("NormalizedEdit", [])
+
+    monkeypatch.setattr(normalizer_module, "NormalizedEdit", fail_once)
+    assert norm.normalize_dict(_base_event(meta={"id": shared_id, "dt": "2026-11-18T10:00:00Z"})) is None
+    assert norm.stats.malformed == 2
+    assert norm.stats.duplicates == 0
+
+    # 3. Subsequent valid event with the same ID succeeds
+    monkeypatch.setattr(normalizer_module, "NormalizedEdit", real_model)
+    valid = norm.normalize_dict(_base_event(meta={"id": shared_id, "dt": "2026-11-18T10:00:00Z"}))
+    assert valid is not None
+    assert valid.event_id == shared_id
+    assert norm.stats.processed == 1
+    assert norm.stats.duplicates == 0
 
 
 def test_missing_identifiers_fallback_chain() -> None:
