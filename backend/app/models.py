@@ -52,3 +52,40 @@ class HealthResponse(BaseModel):
     clients: int = 0
     service: str = "wikipulse-backend"
     normalizer: NormalizerStats
+
+
+class TopPage(BaseModel):
+    """Most-edited page entry within the rolling 5-minute window."""
+
+    model_config = ConfigDict(frozen=True)
+
+    wiki: str
+    title: str
+    title_url: str | None = None
+    count: int
+    last_edited: int
+
+
+class EpmHistoryPoint(BaseModel):
+    """One-minute bucket count for the separate 10-minute EPM history."""
+
+    model_config = ConfigDict(frozen=True)
+
+    minute: str
+    count: int
+
+
+class StatsSnapshot(BaseModel):
+    """Point-in-time rolling statistics snapshot, globally or filtered by wiki."""
+
+    model_config = ConfigDict(frozen=True)
+
+    edits_per_minute: int
+    edits_last_5m: int
+    epm_history: list[EpmHistoryPoint]
+    top_pages: list[TopPage]
+    active_wikis: list[str]
+    wiki_filter: str | None = None
+    as_of: int
+    epm_window_seconds: int = 60
+    top_pages_window_seconds: int = 300
