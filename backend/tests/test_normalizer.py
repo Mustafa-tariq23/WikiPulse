@@ -264,6 +264,33 @@ def test_numeric_timestamp_rejects_nan_inf_negative_bool_and_huge_ints() -> None
     assert recovered.timestamp_source == "meta_dt"
 
 
+def test_millisecond_threshold_boundary_int_and_float() -> None:
+    norm = EventNormalizer(mode="replay")
+
+    # Exactly at _MS_THRESHOLD (100_000_000_000) as int and float -> accepted as ms
+    exact_int = norm.normalize_dict(_base_event(meta={"id": "thresh-int"}, timestamp=100_000_000_000))
+    exact_float = norm.normalize_dict(_base_event(meta={"id": "thresh-flt"}, timestamp=100_000_000_000.0))
+    assert exact_int is not None
+    assert exact_int.timestamp == 100_000_000
+    assert exact_int.timestamp_source == "event_timestamp"
+    assert exact_float is not None
+    assert exact_float.timestamp == 100_000_000
+    assert exact_float.timestamp_source == "event_timestamp"
+
+    # Immediately above threshold -> accepted as ms
+    above_int = norm.normalize_dict(_base_event(meta={"id": "above-int"}, timestamp=100_000_000_001))
+    above_float = norm.normalize_dict(_base_event(meta={"id": "above-flt"}, timestamp=100_000_001_000.0))
+    assert above_int is not None and above_int.timestamp == 100_000_000
+    assert above_float is not None and above_float.timestamp == 100_000_001
+
+    # Immediately below threshold -> rejected (no meta.dt in payload)
+    below_int = norm.normalize_dict({"meta": {"id": "below-int"}, "type": "edit", "timestamp": 99_999_999_999})
+    below_float = norm.normalize_dict({"meta": {"id": "below-flt"}, "type": "edit", "timestamp": 99_999_999_999.0})
+    assert below_int is None
+    assert below_float is None
+    assert norm.stats.missing_timestamp_dropped == 2
+
+
 def test_malformed_event_does_not_poison_deduplication_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     norm = EventNormalizer()
     shared_id = "reuse-after-malformed-1"

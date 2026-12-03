@@ -91,7 +91,7 @@ def _parse_numeric_timestamp(ts_raw: Any) -> int | None:
             return None
         if ts_raw <= _MAX_EPOCH_SECONDS:
             return ts_raw
-        if _MS_THRESHOLD < ts_raw <= _MAX_EPOCH_MS:
+        if _MS_THRESHOLD <= ts_raw <= _MAX_EPOCH_MS:
             return ts_raw // 1000
         return None
     if isinstance(ts_raw, float):
@@ -99,7 +99,7 @@ def _parse_numeric_timestamp(ts_raw: Any) -> int | None:
             return None
         if ts_raw <= _MAX_EPOCH_SECONDS:
             return int(ts_raw)
-        if _MS_THRESHOLD < ts_raw <= _MAX_EPOCH_MS:
+        if _MS_THRESHOLD <= ts_raw <= _MAX_EPOCH_MS:
             return int(ts_raw // 1000)
         return None
     return None
