@@ -53,6 +53,8 @@ This log documents how AI assistance was used while building WikiPulse, includin
 
 ## What AI Was Deliberately NOT Used For
 
-- **Milestone scoping & product trade-offs:** Deciding what belonged in mandatory scope vs. deferred optional extras (e.g., deferring Docker/Go/E2E to prioritize reliability and test depth).
-- **Code review acceptance & rejection criteria:** Defining the correctness invariants (replay clock vs. live clock, metadata-only vandalism caveats, security vs. vandalism separation) and catching the bugs above before merging each milestone.
-- **Secrets, environment credentials & repository control:** Managing `.env` files, verifying `.gitignore` rules, inspecting raw `git diff`s, and deciding when to commit or hold changes for review.
+While AI assisted with code generation, code reviews, bug detection, diff inspection, and automated repository/secret checks, the following responsibilities were intentionally kept out of AI involvement:
+
+- **Credentials and local secrets:** Actual API keys (including `GEMINI_API_KEY`) and local `.env` credentials were kept strictly local on the developer's machine and were never shared in prompts, logs, or committed files.
+- **Final acceptance, scoping, and repository decisions:** The human developer evaluated AI review findings, decided what belonged in mandatory scope vs. optional extras, and retained final control over when to commit, branch, push, or submit changes.
+- **Core deterministic pipeline & model permissions:** Event normalization, deduplication, and rolling-window math were kept strictly deterministic without runtime LLM involvement, and the LLM provider is never granted tool access or action-execution permissions.

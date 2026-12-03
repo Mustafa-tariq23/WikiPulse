@@ -104,7 +104,7 @@ React + TypeScript Dashboard               (frontend/src/hooks/useWikiPulse.ts -
         ├── utils/format.ts
         ├── styles/dashboard.css
         ├── components/          # Header, MetricsPanel, PulseSummaryCard, TopPagesCard, LiveFeed
-        └── __tests__/           # 16 Vitest + React Testing Library tests
+        └── __tests__/           # 17 Vitest + React Testing Library tests
 ```
 
 ---
@@ -167,7 +167,7 @@ STREAM_SOURCE=replay REPLAY_SPEED=10.0 REPLAY_LOOP=true LLM_PROVIDER=none \
 # Backend test suite (57 tests, offline)
 PYTHONPATH=backend backend/.venv/bin/pytest backend/tests -v
 
-# Frontend tests, ESLint, TypeScript check & production build (16 tests)
+# Frontend tests, ESLint, TypeScript check & production build (17 tests)
 cd frontend && npm test -- --run && npm run lint && npm run build
 ```
 
