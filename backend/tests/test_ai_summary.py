@@ -46,7 +46,7 @@ def _make_edit(
         title="Artificial intelligence",
         user="Editor1",
         comment=comment,
-        timestamp=timestamp if timestamp is not None else 1_794_996_000 + idx,
+        timestamp=timestamp if timestamp is not None else 1_794_996_000 - idx,
         length_old=1000,
         length_new=1050,
         length_delta=50,
@@ -396,5 +396,54 @@ def test_pulse_summary_stale_buffer_only_treated_as_empty() -> None:
         assert res is not None
         assert res.status == "empty"
         assert calls == 0
+
+    asyncio.run(run_test())
+
+
+def test_pulse_summary_excludes_future_dated_events_from_sample_and_wiki_distribution() -> None:
+    async def run_test() -> None:
+        captured_json: list[dict[str, object]] = []
+
+        class CapturingClient(UnavailableLLMClient):
+            @property
+            def is_available(self) -> bool:
+                return True
+
+            async def generate_json(self, *, system_prompt: str, user_payload: str, schema: type) -> object:
+                inner = user_payload.split("<UNTRUSTED_ACTIVITY_DATA>\n", 1)[1].split(
+                    "\n</UNTRUSTED_ACTIVITY_DATA>", 1
+                )[0]
+                captured_json.append(json.loads(inner))
+                return schema.model_validate({"summary": "Bounded upper timestamp summary."})
+
+        as_of = 1_794_996_600
+        e_future = _make_edit(1, comment="future-event", wiki="eswiki", timestamp=as_of + 1)
+        e_exact = _make_edit(2, comment="exact-as-of", wiki="enwiki", timestamp=as_of)
+        e_inside = _make_edit(3, comment="inside-window", wiki="frwiki", timestamp=as_of - 30)
+
+        service = PulseSummaryService(
+            Settings(stream_source="none", summary_recent_sample_limit=5),
+            CapturingClient(),  # type: ignore[arg-type]
+            stats_provider=lambda: StatsSnapshot(
+                edits_per_minute=2,
+                edits_last_5m=2,
+                epm_history=[],
+                top_pages=[],
+                active_wikis=["enwiki", "frwiki"],
+                as_of=as_of,
+            ),
+            recent_edits_provider=lambda: [e_future, e_exact, e_inside],
+            on_summary=lambda _: None,
+            clock=lambda: float(as_of),
+        )
+
+        res = await service.refresh_once()
+        assert res is not None and res.status == "ready"
+        payload = captured_json[0]
+        assert payload["wiki_distribution"] == {"enwiki": 1, "frwiki": 1}
+        assert [item["comment"] for item in payload["recent_edit_sample"]] == [  # type: ignore[index]
+            "exact-as-of",
+            "inside-window",
+        ]
 
     asyncio.run(run_test())

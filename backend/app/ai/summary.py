@@ -74,11 +74,11 @@ class PulseSummaryService:
         stats: StatsSnapshot,
         recent_edits: list[NormalizedEdit],
     ) -> list[NormalizedEdit]:
-        """Return recent edits falling within `stats`'s 5-minute window, preserving order."""
+        """Return recent edits falling within `(as_of - window, as_of]`, preserving order."""
         if stats.as_of <= 0:
             return []
         cutoff = stats.as_of - stats.top_pages_window_seconds
-        return [edit for edit in recent_edits if edit.timestamp > cutoff]
+        return [edit for edit in recent_edits if cutoff < edit.timestamp <= stats.as_of]
 
     def _build_payload(
         self,

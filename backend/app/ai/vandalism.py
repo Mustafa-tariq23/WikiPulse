@@ -67,9 +67,13 @@ class PageBurstTracker:
         *,
         window_seconds: int = _BURST_WINDOW_SECONDS,
         max_pages: int = _MAX_TRACKED_BURST_PAGES,
+        max_timestamps: int = _BURST_MIN_COUNT,
     ) -> None:
+        if max_timestamps < 1:
+            raise ValueError("max_timestamps must be >= 1")
         self._window_seconds = window_seconds
         self._max_pages = max_pages
+        self._max_timestamps = max_timestamps
         self._pages: OrderedDict[tuple[str, str], tuple[list[int], int]] = OrderedDict()
 
     def record_and_count(self, wiki: str, title: str, timestamp: int) -> int:
@@ -88,6 +92,9 @@ class PageBurstTracker:
             heapq.heappush(heap, timestamp)
 
         while heap and heap[0] <= cutoff:
+            heapq.heappop(heap)
+
+        while len(heap) > self._max_timestamps:
             heapq.heappop(heap)
 
         self._pages[key] = (heap, next_max)

@@ -288,3 +288,34 @@ def test_page_burst_tracker_handles_out_of_order_timestamps_and_expiration() -> 
     assert "unusual_repeated_editing" in detect_suspicious_signals(
         _make_edit("c5", timestamp=1115), burst_tracker=tracker2
     )
+
+
+def test_page_burst_tracker_strictly_bounds_retained_timestamps_per_page() -> None:
+    tracker = PageBurstTracker(window_seconds=60, max_pages=10)
+
+    # Insert 50 edits (including out-of-order timestamps) within the active 60s window
+    last_signals: list[str] = []
+    for i in range(50):
+        ts = 2000 + (49 - i if i % 2 else i)
+        last_signals = detect_suspicious_signals(
+            _make_edit(f"hot-{i}", title="HotPage", timestamp=ts),
+            burst_tracker=tracker,
+        )
+        heap, _ = tracker._pages[("enwiki", "HotPage")]
+        assert len(heap) <= 4
+
+    assert "unusual_repeated_editing" in last_signals
+    heap, max_ts = tracker._pages[("enwiki", "HotPage")]
+    assert len(heap) == 4
+    assert max_ts == 2048
+    assert sorted(heap) == [2046, 2046, 2048, 2048]
+
+    # Advancing past the 60s window expires the retained 4 timestamps cleanly
+    after_gap = detect_suspicious_signals(
+        _make_edit("hot-after", title="HotPage", timestamp=2200),
+        burst_tracker=tracker,
+    )
+    assert "unusual_repeated_editing" not in after_gap
+    heap_after, max_after = tracker._pages[("enwiki", "HotPage")]
+    assert heap_after == [2200]
+    assert max_after == 2200
