@@ -7,6 +7,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 TimestampSource = Literal["event_timestamp", "meta_dt", "ingest_time"]
+StreamSource = Literal["live", "replay", "none"]
+StreamState = Literal[
+    "idle",
+    "connecting",
+    "connected",
+    "reconnecting",
+    "replaying",
+    "completed",
+    "disconnected",
+]
 
 
 class NormalizedEdit(BaseModel):
@@ -51,6 +61,11 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     clients: int = 0
     service: str = "wikipulse-backend"
+    stream_source: StreamSource = "live"
+    stream_state: StreamState = "idle"
+    events_received: int = 0
+    events_processed: int = 0
+    late_events_dropped: int = 0
     normalizer: NormalizerStats
 
 
@@ -89,3 +104,15 @@ class StatsSnapshot(BaseModel):
     as_of: int
     epm_window_seconds: int = 60
     top_pages_window_seconds: int = 300
+
+
+class SnapshotPayload(BaseModel):
+    """Initial snapshot and /api/snapshot payload."""
+
+    model_config = ConfigDict(frozen=True)
+
+    stats: StatsSnapshot
+    recent_edits: list[NormalizedEdit]
+    active_wikis: list[str]
+    stream_source: StreamSource
+    stream_state: StreamState
