@@ -3,7 +3,7 @@ import type {
   VandalismAssessment,
   VandalismClassification,
 } from '../types/events'
-import { formatLengthDelta, formatTimestamp, getSafeUrl } from '../utils/format'
+import { formatLengthDelta, formatSignalLabel, formatTimestamp, getSafeUrl } from '../utils/format'
 
 /**
  * WikiPulse LiveFeed (Milestone 1.5B).
@@ -165,7 +165,7 @@ export function LiveFeed({
                       <div className="assessment-signals">
                         {assessment.signals.map((signal) => (
                           <span key={signal} className="signal-chip">
-                            {signal}
+                            {formatSignalLabel(signal)}
                           </span>
                         ))}
                       </div>

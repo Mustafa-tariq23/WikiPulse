@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import { parseServerMessage } from '../types/events'
-import { formatLengthDelta, formatMinuteLabel, formatTimestamp, getSafeUrl } from '../utils/format'
+import {
+  formatLengthDelta,
+  formatMinuteLabel,
+  formatSignalLabel,
+  formatTimestamp,
+  getSafeUrl,
+} from '../utils/format'
 
 describe('parseServerMessage', () => {
   it('parses valid snapshot, edit, stats, and status messages', () => {
@@ -252,5 +258,16 @@ describe('format helpers and URL sanitization', () => {
     expect(formatLengthDelta(-15)).toBe('-15')
     expect(formatLengthDelta(0)).toBe('0')
     expect(formatLengthDelta(null)).toBeNull()
+  })
+
+  it('maps backend signal identifiers to readable labels with a safe fallback', () => {
+    expect(formatSignalLabel('page_blanking_or_near_blanking')).toBe(
+      'Page blanking or near-blanking',
+    )
+    expect(formatSignalLabel('large_content_deletion')).toBe('Large content deletion')
+    expect(formatSignalLabel('very_large_negative_delta')).toBe('Very large negative edit')
+    expect(formatSignalLabel('unusual_repeated_editing')).toBe('Unusual repeated editing')
+    expect(formatSignalLabel('custom_future-signal')).toBe('Custom future signal')
+    expect(formatSignalLabel('   ')).toBe('Observed signal')
   })
 })

@@ -252,6 +252,9 @@ describe('Dashboard components', () => {
     expect(screen.getByText('Near-total page blanking without summary.')).toBeInTheDocument()
     expect(screen.getByText('Large negative byte delta observed.')).toBeInTheDocument()
     expect(screen.getByText('Metadata alone cannot determine intent.')).toBeInTheDocument()
+    expect(screen.getByText('Page blanking or near-blanking')).toBeInTheDocument()
+    expect(screen.getByText('Very large negative edit')).toBeInTheDocument()
+    expect(screen.getByText('Unusual repeated editing')).toBeInTheDocument()
     expect(screen.getAllByText('Metadata-only assessment note')).toHaveLength(3)
 
     // Ordinary unassessed edit has no assessment badge/box and is not labeled "safe"
