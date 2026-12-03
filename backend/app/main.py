@@ -18,13 +18,20 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from dotenv import load_dotenv
 
+from app.ai.client import LLMClient, create_llm_client
+from app.ai.summary import PulseSummaryService
+from app.ai.vandalism import VandalismAssessmentService
 from app.config import DEFAULT_USER_AGENT, STREAM_URL, Settings
 from app.event_manager import EventManager
 from app.models import HealthResponse, SnapshotPayload
 from app.stream_client import JsonlReplayRunner, WikimediaStreamClient
 
 logger = logging.getLogger(__name__)
+
+# Load local .env if present (never overrides explicit process environment variables).
+load_dotenv(override=False)
 
 # Preserved from starter/stream_client.py for compatibility and provenance.
 HEADERS = {"User-Agent": DEFAULT_USER_AGENT}
@@ -50,10 +57,30 @@ async def _stats_broadcaster_loop(
         raise
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    llm_client: LLMClient | None = None,
+) -> FastAPI:
     """Build and configure the FastAPI application with lifespan-managed background tasks."""
     cfg = settings or Settings.from_env()
     manager = EventManager(cfg)
+    ai_client = llm_client or create_llm_client(cfg)
+    manager.set_ai_status(available=ai_client.is_available, provider=ai_client.provider_name)
+
+    summary_service = PulseSummaryService(
+        cfg,
+        ai_client,
+        stats_provider=lambda: manager.stats.get_snapshot(wiki=None),
+        recent_edits_provider=lambda: manager.recent_edits,
+        on_summary=manager.record_summary,
+    )
+    vandalism_service = VandalismAssessmentService(
+        cfg,
+        ai_client,
+        on_assessment=manager.record_vandalism_assessment,
+    )
+    manager.set_edit_listener(vandalism_service.submit)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -64,11 +91,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.stop_event = stop_event
         application.state.background_tasks = tasks
 
-        stats_task = asyncio.create_task(
-            _stats_broadcaster_loop(manager, cfg.stats_broadcast_interval_seconds, stop_event),
-            name="stats-broadcaster",
+        tasks.append(
+            asyncio.create_task(
+                _stats_broadcaster_loop(manager, cfg.stats_broadcast_interval_seconds, stop_event),
+                name="stats-broadcaster",
+            )
         )
-        tasks.append(stats_task)
+        tasks.append(
+            asyncio.create_task(
+                summary_service.run(stop_event),
+                name="ai-pulse-summary",
+            )
+        )
+        tasks.append(
+            asyncio.create_task(
+                vandalism_service.run(stop_event),
+                name="ai-vandalism-worker",
+            )
+        )
 
         if cfg.stream_source == "live":
             stream_client = WikimediaStreamClient(
@@ -100,10 +140,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.gather(*tasks, return_exceptions=True)
             if stream_client is not None:
                 await stream_client.aclose()
+            await ai_client.aclose()
             await manager.hub.close_all()
             tasks.clear()
 
-    application = FastAPI(title="WikiPulse Backend", version="0.2.0", lifespan=lifespan)
+    application = FastAPI(title="WikiPulse Backend", version="0.3.0", lifespan=lifespan)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(cfg.cors_origins),
@@ -115,6 +156,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = cfg
     application.state.event_manager = manager
     application.state.normalizer = manager.normalizer
+    application.state.llm_client = ai_client
+    application.state.summary_service = summary_service
+    application.state.vandalism_service = vandalism_service
     application.state.background_tasks = []
 
     @application.get("/health", response_model=HealthResponse)

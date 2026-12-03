@@ -157,6 +157,20 @@ class WebSocketHub:
         for conn in list(self._clients):
             self.enqueue(conn, envelope)
 
+    def broadcast_summary(self, summary_payload: dict[str, Any]) -> None:
+        """Enqueue a global PulseSummary update to all connected clients."""
+        envelope = {"type": "summary", "data": summary_payload}
+        for conn in list(self._clients):
+            self.enqueue(conn, envelope)
+
+    def broadcast_vandalism_update(self, assessment_payload: dict[str, Any], *, wiki: str) -> None:
+        """Enqueue a vandalism assessment update to clients matching `wiki`."""
+        envelope = {"type": "vandalism_update", "data": assessment_payload}
+        for conn in list(self._clients):
+            if conn.wiki_filter is not None and conn.wiki_filter != wiki:
+                continue
+            self.enqueue(conn, envelope)
+
     async def _sender_loop(self, conn: ClientConnection) -> None:
         """Sole coroutine permitted to write to `conn.websocket`."""
         try:

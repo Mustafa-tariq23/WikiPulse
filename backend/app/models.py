@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 TimestampSource = Literal["event_timestamp", "meta_dt", "ingest_time"]
 StreamSource = Literal["live", "replay", "none"]
@@ -17,6 +17,8 @@ StreamState = Literal[
     "completed",
     "disconnected",
 ]
+PulseSummaryStatus = Literal["ready", "unavailable", "empty", "error"]
+VandalismClassification = Literal["likely_suspicious", "needs_review", "insufficient_evidence"]
 
 
 class NormalizedEdit(BaseModel):
@@ -66,6 +68,8 @@ class HealthResponse(BaseModel):
     events_received: int = 0
     events_processed: int = 0
     late_events_dropped: int = 0
+    ai_status: Literal["available", "unavailable"] = "unavailable"
+    ai_provider: str = "none"
     normalizer: NormalizerStats
 
 
@@ -106,6 +110,40 @@ class StatsSnapshot(BaseModel):
     top_pages_window_seconds: int = 300
 
 
+class PulseSummary(BaseModel):
+    """Global AI pulse summary broadcast periodically to connected clients."""
+
+    model_config = ConfigDict(frozen=True)
+
+    text: str
+    generated_at: int
+    status: PulseSummaryStatus = "ready"
+    scope: Literal["global"] = "global"
+    window_minutes: int = 5
+    edits_per_minute: int = 0
+    edits_last_5m: int = 0
+    error: str | None = None
+
+
+class VandalismAssessment(BaseModel):
+    """Structured metadata-based vandalism assessment for a candidate event."""
+
+    model_config = ConfigDict(frozen=True)
+
+    event_id: str
+    wiki: str
+    classification: VandalismClassification
+    confidence: float = Field(ge=0.0, le=1.0)
+    reason: str
+    signals: list[str]
+    metadata_limitation: str = (
+        "Assessment is based on Wikimedia event metadata only; article diffs and full "
+        "content are unavailable, so vandalism cannot be proven from metadata alone."
+    )
+    assessed_at: int
+    source: Literal["ai", "heuristic"] = "ai"
+
+
 class SnapshotPayload(BaseModel):
     """Initial snapshot and /api/snapshot payload."""
 
@@ -116,3 +154,5 @@ class SnapshotPayload(BaseModel):
     active_wikis: list[str]
     stream_source: StreamSource
     stream_state: StreamState
+    summary: PulseSummary | None = None
+    vandalism_assessments: dict[str, VandalismAssessment] = Field(default_factory=dict)
