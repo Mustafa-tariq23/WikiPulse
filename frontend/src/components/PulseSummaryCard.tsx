@@ -31,22 +31,25 @@ function getDisplayCopy(summary: PulseSummary | null): string {
 export function PulseSummaryCard({ summary }: PulseSummaryCardProps) {
   const status = summary?.status ?? null
   const badgeLabel = status ? STATUS_LABELS[status] : 'Pending'
-  const badgeClass = status ? `summary-status-pill summary-status-${status}` : 'summary-status-pill'
+  const statusClass = status ? `summary-status summary-status-${status}` : 'summary-status'
+  const cardClass =
+    status === 'ready' ? 'panel pulse-summary-card pulse-summary-ready' : 'panel pulse-summary-card'
 
   return (
-    <section className="panel pulse-summary-card" aria-label="AI Pulse Summary">
+    <section className={cardClass} aria-label="AI Pulse Summary">
       <div className="panel-header">
         <div>
           <div className="summary-title-row">
             <h2>AI Pulse Summary</h2>
-            <span className="scope-chip">Global · {summary?.window_minutes ?? 5}m</span>
+            <span className="summary-scope">Global · {summary?.window_minutes ?? 5}m</span>
           </div>
           <p className="panel-subtitle">
             Shared plain-English overview across all wikis (not scoped by the wiki filter)
           </p>
         </div>
 
-        <span className={badgeClass} data-testid="pulse-summary-status">
+        <span className={statusClass} data-testid="pulse-summary-status">
+          <span className="summary-status-dot" aria-hidden="true" />
           {badgeLabel}
         </span>
       </div>
@@ -60,7 +63,7 @@ export function PulseSummaryCard({ summary }: PulseSummaryCardProps) {
         {getDisplayCopy(summary)}
       </p>
 
-      {summary !== null && (
+      {summary !== null && summary.status === 'ready' && (
         <div className="pulse-summary-meta tabular-nums">
           <span>Generated {formatTimestamp(summary.generated_at)}</span>
           <span>Global EPM: {formatCount(summary.edits_per_minute)}</span>

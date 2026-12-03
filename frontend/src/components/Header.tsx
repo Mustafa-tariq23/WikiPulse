@@ -51,28 +51,24 @@ export function Header({
   return (
     <header className="dashboard-header">
       <div className="header-brand">
-        <div className="brand-mark" aria-hidden="true">
-          WP
+        <div className="brand-title-row">
+          <h1>WikiPulse</h1>
+          <span className={`mode-badge mode-${streamSource}`} data-testid="mode-badge">
+            {modeLabel}
+          </span>
         </div>
-        <div>
-          <div className="brand-title-row">
-            <h1>WikiPulse</h1>
-            <span className={`mode-badge mode-${streamSource}`} data-testid="mode-badge">
-              {modeLabel}
-            </span>
-          </div>
-          <p className="brand-subtitle">Real-time Wikimedia RecentChanges Monitor</p>
-        </div>
+        <p className="brand-subtitle">Real-time Wikimedia RecentChanges Monitor</p>
       </div>
 
       <div className="header-controls">
         <div className="status-group" role="status" aria-live="polite">
-          <span className={`status-pill status-${connectionState}`} data-testid="ws-status">
+          <span className={`status-item status-${connectionState}`} data-testid="ws-status">
             <span className="status-dot" aria-hidden="true" />
             {WS_STATE_LABELS[connectionState]}
             {connectionState === 'reconnecting' && reconnectCount > 0 ? ` (#${reconnectCount})` : ''}
           </span>
-          <span className={`status-pill stream-${streamState}`} data-testid="stream-status">
+          <span className={`status-item stream-${streamState}`} data-testid="stream-status">
+            <span className="status-dot" aria-hidden="true" />
             Stream: {STREAM_STATE_LABELS[streamState]}
           </span>
         </div>

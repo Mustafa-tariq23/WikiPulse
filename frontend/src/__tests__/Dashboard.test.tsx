@@ -184,14 +184,18 @@ describe('Dashboard components', () => {
     rerender(<PulseSummaryCard summary={{ ...baseSummary, status: 'unavailable' }} />)
     expect(screen.getByTestId('pulse-summary-status')).toHaveTextContent('AI Unavailable')
     expect(screen.getByTestId('pulse-summary-text')).toHaveTextContent('not configured')
+    expect(screen.queryByText(/Global EPM:/)).toBeNull()
+    expect(screen.queryByText(/Generated /)).toBeNull()
 
     rerender(<PulseSummaryCard summary={{ ...baseSummary, status: 'empty' }} />)
     expect(screen.getByTestId('pulse-summary-status')).toHaveTextContent('No Activity')
     expect(screen.getByTestId('pulse-summary-text')).toHaveTextContent('No recent Wikimedia')
+    expect(screen.queryByText(/Global EPM:/)).toBeNull()
 
     rerender(<PulseSummaryCard summary={{ ...baseSummary, status: 'error', error: 'LLMTimeoutError' }} />)
     expect(screen.getByTestId('pulse-summary-status')).toHaveTextContent('Temporarily Unavailable')
     expect(screen.getByTestId('pulse-summary-text')).toHaveTextContent('temporarily unavailable')
+    expect(screen.queryByText(/Global EPM:/)).toBeNull()
   })
 
   it('renders vandalism assessments with labels, confidence, reasons, and leaves ordinary edits unchanged', () => {

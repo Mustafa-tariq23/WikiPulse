@@ -59,7 +59,6 @@ export function LiveFeed({
             {selectedWiki ? ` · ${selectedWiki}` : ''}
           </p>
         </div>
-        <span className="count-pill tabular-nums">{shown.length}</span>
       </div>
 
       {shown.length === 0 ? (
@@ -152,14 +151,6 @@ export function LiveFeed({
                     className={`assessment-box assessment-box-${assessment.classification}`}
                     data-testid={`assessment-box-${edit.event_id}`}
                   >
-                    <div className="assessment-header">
-                      <span className="assessment-title">
-                        AI Metadata Assessment ({CLASSIFICATION_LABELS[assessment.classification]})
-                      </span>
-                      <span className="assessment-confidence tabular-nums">
-                        Confidence: {Math.round(assessment.confidence * 100)}%
-                      </span>
-                    </div>
                     <p className="assessment-reason">{assessment.reason}</p>
                     {assessment.signals.length > 0 && (
                       <div className="assessment-signals">

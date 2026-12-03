@@ -18,7 +18,6 @@ export function TopPagesCard({ topPages, selectedWiki }: TopPagesCardProps) {
             Rolling 5-minute window {selectedWiki ? `· ${selectedWiki}` : '· All wikis'}
           </p>
         </div>
-        <span className="count-pill tabular-nums">{topPages.length}</span>
       </div>
 
       {topPages.length === 0 ? (
