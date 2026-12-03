@@ -1,20 +1,31 @@
-import type { NormalizedEdit } from '../types/events'
+import type {
+  NormalizedEdit,
+  VandalismAssessment,
+  VandalismClassification,
+} from '../types/events'
 import { formatLengthDelta, formatTimestamp, getSafeUrl } from '../utils/format'
 
 /**
- * WikiPulse LiveFeed (Milestone 1.4).
+ * WikiPulse LiveFeed (Milestone 1.5B).
  *
  * Provenance: Evolves `starter/LiveFeed.tsx` (kept untouched in `starter/` as reference).
  * Preserves the wiki-filtered live edit stream showing `title`, `wiki`, `user`, and
  * optional `comment`, while lifting WebSocket management into `useWikiPulse`, replacing
  * `key={index}` with `key={edit.event_id}`, enforcing strict types, bounding memory, and
- * adding event-type, bot/minor, length-delta, and timestamp metadata.
+ * adding event-type, bot/minor, length-delta, timestamp, and AI vandalism metadata.
  */
 
 export interface LiveFeedProps {
   edits: NormalizedEdit[]
   selectedWiki: string | null
   maxEdits: number
+  vandalismAssessments?: Record<string, VandalismAssessment>
+}
+
+const CLASSIFICATION_LABELS: Record<VandalismClassification, string> = {
+  likely_suspicious: 'Likely suspicious',
+  needs_review: 'Needs review',
+  insufficient_evidence: 'Insufficient evidence',
 }
 
 function getTypeBadgeClass(eventType: string): string {
@@ -30,7 +41,12 @@ function getTypeBadgeClass(eventType: string): string {
   }
 }
 
-export function LiveFeed({ edits, selectedWiki, maxEdits }: LiveFeedProps) {
+export function LiveFeed({
+  edits,
+  selectedWiki,
+  maxEdits,
+  vandalismAssessments = {},
+}: LiveFeedProps) {
   const shown = selectedWiki ? edits.filter((edit) => edit.wiki === selectedWiki) : edits
 
   return (
@@ -57,6 +73,7 @@ export function LiveFeed({ edits, selectedWiki, maxEdits }: LiveFeedProps) {
           {shown.map((edit) => {
             const safeUrl = getSafeUrl(edit.title_url)
             const deltaText = formatLengthDelta(edit.length_delta)
+            const assessment = vandalismAssessments[edit.event_id]
             const deltaClass =
               edit.length_delta === null
                 ? ''
@@ -66,11 +83,16 @@ export function LiveFeed({ edits, selectedWiki, maxEdits }: LiveFeedProps) {
                     ? 'delta-negative'
                     : 'delta-neutral'
 
+            const itemClasses = [
+              'feed-item',
+              edit.type === 'new' ? 'feed-item-new' : '',
+              assessment ? `feed-item-${assessment.classification}` : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+
             return (
-              <li
-                key={edit.event_id}
-                className={edit.type === 'new' ? 'feed-item feed-item-new' : 'feed-item'}
-              >
+              <li key={edit.event_id} className={itemClasses}>
                 <div className="feed-item-top">
                   <div className="feed-badges">
                     <span className={getTypeBadgeClass(edit.type)}>
@@ -86,6 +108,15 @@ export function LiveFeed({ edits, selectedWiki, maxEdits }: LiveFeedProps) {
                       <span className="meta-badge badge-log">
                         {edit.log_type}
                         {edit.log_action ? `/${edit.log_action}` : ''}
+                      </span>
+                    )}
+                    {assessment && (
+                      <span
+                        className={`assessment-badge assessment-${assessment.classification}`}
+                        data-testid={`assessment-badge-${edit.event_id}`}
+                      >
+                        {CLASSIFICATION_LABELS[assessment.classification]} ·{' '}
+                        {Math.round(assessment.confidence * 100)}%
                       </span>
                     )}
                   </div>
@@ -115,6 +146,36 @@ export function LiveFeed({ edits, selectedWiki, maxEdits }: LiveFeedProps) {
                 </div>
 
                 {edit.comment && <p className="feed-comment">{edit.comment}</p>}
+
+                {assessment && (
+                  <div
+                    className={`assessment-box assessment-box-${assessment.classification}`}
+                    data-testid={`assessment-box-${edit.event_id}`}
+                  >
+                    <div className="assessment-header">
+                      <span className="assessment-title">
+                        AI Metadata Assessment ({CLASSIFICATION_LABELS[assessment.classification]})
+                      </span>
+                      <span className="assessment-confidence tabular-nums">
+                        Confidence: {Math.round(assessment.confidence * 100)}%
+                      </span>
+                    </div>
+                    <p className="assessment-reason">{assessment.reason}</p>
+                    {assessment.signals.length > 0 && (
+                      <div className="assessment-signals">
+                        {assessment.signals.map((signal) => (
+                          <span key={signal} className="signal-chip">
+                            {signal}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <details className="assessment-limitation">
+                      <summary>Metadata-only assessment note</summary>
+                      <p>{assessment.metadata_limitation}</p>
+                    </details>
+                  </div>
+                )}
               </li>
             )
           })}

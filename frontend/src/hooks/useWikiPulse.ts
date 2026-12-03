@@ -3,10 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   type ConnectionState,
   type NormalizedEdit,
+  type PulseSummary,
   type SetFilterMessage,
   type StatsSnapshot,
   type StreamSource,
   type StreamState,
+  type VandalismAssessment,
   parseServerMessage,
 } from '../types/events'
 
@@ -31,6 +33,19 @@ export interface UseWikiPulseResult {
   selectedWiki: string | null
   setWikiFilter: (wiki: string | null) => void
   reconnectCount: number
+  summary: PulseSummary | null
+  vandalismAssessments: Record<string, VandalismAssessment>
+}
+
+function boundAssessments(
+  assessments: Record<string, VandalismAssessment>,
+  maxEntries: number,
+): Record<string, VandalismAssessment> {
+  const entries = Object.entries(assessments)
+  if (entries.length <= maxEntries) {
+    return assessments
+  }
+  return Object.fromEntries(entries.slice(entries.length - maxEntries))
 }
 
 function dedupeAndBoundEdits(edits: NormalizedEdit[], maxEdits: number): NormalizedEdit[] {
@@ -73,6 +88,10 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
   const [activeWikis, setActiveWikis] = useState<string[]>([])
   const [selectedWiki, setSelectedWiki] = useState<string | null>(null)
   const [reconnectCount, setReconnectCount] = useState(0)
+  const [summary, setSummary] = useState<PulseSummary | null>(null)
+  const [vandalismAssessments, setVandalismAssessments] = useState<
+    Record<string, VandalismAssessment>
+  >({})
 
   const wsRef = useRef<WebSocket | null>(null)
   const selectedWikiRef = useRef<string | null>(null)
@@ -161,6 +180,10 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
             setStreamSource(snap.stream_source)
             setStreamState(snap.stream_state)
             setEdits(dedupeAndBoundEdits(snap.recent_edits, maxEdits))
+            setVandalismAssessments(boundAssessments(snap.vandalism_assessments ?? {}, maxEdits))
+            if (snap.summary !== undefined) {
+              setSummary(snap.summary)
+            }
             break
           }
           case 'edit': {
@@ -186,6 +209,26 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
           case 'status': {
             setStreamSource(message.data.stream_source)
             setStreamState(message.data.stream_state)
+            break
+          }
+          case 'summary': {
+            // Pulse Summary is global and must not be filtered by selectedWiki.
+            setSummary(message.data)
+            break
+          }
+          case 'vandalism_update': {
+            const assessment = message.data
+            const activeFilter = selectedWikiRef.current
+            if (activeFilter !== null && assessment.wiki !== activeFilter) {
+              break
+            }
+            setVandalismAssessments((prev) => {
+              const next = { ...prev }
+              // Delete first so updated keys move to insertion tail before bounding.
+              delete next[assessment.event_id]
+              next[assessment.event_id] = assessment
+              return boundAssessments(next, maxEdits)
+            })
             break
           }
         }
@@ -244,5 +287,7 @@ export function useWikiPulse(options: UseWikiPulseOptions = {}): UseWikiPulseRes
     selectedWiki,
     setWikiFilter,
     reconnectCount,
+    summary,
+    vandalismAssessments,
   }
 }

@@ -66,12 +66,169 @@ describe('parseServerMessage', () => {
     expect(status?.type).toBe('status')
   })
 
+  it('parses valid summary, vandalism_update, and snapshot with AI payloads', () => {
+    const summaryMsg = parseServerMessage(
+      JSON.stringify({
+        type: 'summary',
+        data: {
+          text: 'English Wikipedia leads recent activity.',
+          generated_at: 1794996050,
+          status: 'ready',
+          scope: 'global',
+          window_minutes: 5,
+          edits_per_minute: 22,
+          edits_last_5m: 98,
+          error: null,
+        },
+      }),
+    )
+    expect(summaryMsg?.type).toBe('summary')
+
+    const assessment = {
+      event_id: 'ev-99',
+      wiki: 'enwiki',
+      classification: 'likely_suspicious',
+      confidence: 0.84,
+      reason: 'Large content deletion without summary; diff unavailable.',
+      signals: ['page_blanking_or_near_blanking'],
+      metadata_limitation: 'Metadata only; no article diff.',
+      assessed_at: 1794996055,
+      source: 'ai',
+    }
+    const vandalismMsg = parseServerMessage(
+      JSON.stringify({ type: 'vandalism_update', data: assessment }),
+    )
+    expect(vandalismMsg?.type).toBe('vandalism_update')
+
+    const snapWithAi = parseServerMessage(
+      JSON.stringify({
+        type: 'snapshot',
+        data: {
+          stats: {
+            edits_per_minute: 12,
+            edits_last_5m: 50,
+            epm_history: [],
+            top_pages: [],
+            active_wikis: ['enwiki'],
+            wiki_filter: null,
+            as_of: 1794996000,
+            epm_window_seconds: 60,
+            top_pages_window_seconds: 300,
+          },
+          recent_edits: [],
+          active_wikis: ['enwiki'],
+          stream_source: 'replay',
+          stream_state: 'replaying',
+          summary: {
+            text: 'Active editing observed.',
+            generated_at: 1794996050,
+            status: 'ready',
+            scope: 'global',
+            window_minutes: 5,
+            edits_per_minute: 12,
+            edits_last_5m: 50,
+            error: null,
+          },
+          vandalism_assessments: {
+            'ev-99': assessment,
+          },
+        },
+      }),
+    )
+    expect(snapWithAi?.type).toBe('snapshot')
+    if (snapWithAi?.type === 'snapshot') {
+      expect(snapWithAi.data.summary?.status).toBe('ready')
+      expect(snapWithAi.data.vandalism_assessments?.['ev-99']?.classification).toBe(
+        'likely_suspicious',
+      )
+    }
+  })
+
   it('safely returns null on invalid JSON or malformed message envelopes', () => {
     expect(parseServerMessage('{broken json')).toBeNull()
     expect(parseServerMessage('[]')).toBeNull()
     expect(parseServerMessage(JSON.stringify({ type: 'unknown', data: {} }))).toBeNull()
     expect(parseServerMessage(JSON.stringify({ type: 'edit', data: { bad: true } }))).toBeNull()
     expect(parseServerMessage(JSON.stringify({ type: 'stats', data: null }))).toBeNull()
+
+    // Invalid summary status or mistyped fields
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'summary',
+          data: {
+            text: 'hi',
+            generated_at: 1794996000,
+            status: 'bogus_status',
+            scope: 'global',
+            window_minutes: 5,
+            edits_per_minute: 1,
+            edits_last_5m: 1,
+          },
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'summary',
+          data: {
+            text: 123,
+            generated_at: 1794996000,
+            status: 'ready',
+            scope: 'global',
+            window_minutes: 5,
+            edits_per_minute: 1,
+            edits_last_5m: 1,
+          },
+        }),
+      ),
+    ).toBeNull()
+
+    // Invalid vandalism classification, confidence out of range, or non-string signals
+    const validBase = {
+      event_id: 'e1',
+      wiki: 'enwiki',
+      classification: 'needs_review',
+      confidence: 0.6,
+      reason: 'short reason',
+      signals: ['large_content_deletion'],
+      metadata_limitation: 'metadata only',
+      assessed_at: 1794996000,
+      source: 'ai',
+    }
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'vandalism_update',
+          data: { ...validBase, classification: 'confirmed_vandalism' },
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'vandalism_update',
+          data: { ...validBase, confidence: 1.5 },
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'vandalism_update',
+          data: { ...validBase, signals: [123] },
+        }),
+      ),
+    ).toBeNull()
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'vandalism_update',
+          data: { ...validBase, event_id: '' },
+        }),
+      ),
+    ).toBeNull()
   })
 })
 

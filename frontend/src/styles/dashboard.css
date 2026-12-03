@@ -668,6 +668,177 @@ a {
   padding: 18px 12px;
 }
 
+/* AI Pulse Summary */
+.pulse-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.summary-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.summary-status-pill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.summary-status-ready {
+  color: var(--success);
+  border-color: rgba(52, 211, 153, 0.3);
+  background: var(--success-soft);
+}
+
+.summary-status-unavailable {
+  color: var(--text-secondary);
+}
+
+.summary-status-empty {
+  color: var(--accent);
+  border-color: rgba(56, 189, 248, 0.3);
+  background: var(--accent-soft);
+}
+
+.summary-status-error {
+  color: var(--warning);
+  border-color: rgba(251, 191, 36, 0.3);
+  background: var(--warning-soft);
+}
+
+.pulse-summary-body {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.pulse-summary-muted {
+  color: var(--text-secondary);
+}
+
+.pulse-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+/* Vandalism assessment highlights inside Live Feed */
+.feed-item-likely_suspicious {
+  border-left: 3px solid var(--danger);
+  background: linear-gradient(90deg, rgba(248, 113, 113, 0.08), var(--bg-elevated) 30%);
+}
+
+.feed-item-needs_review {
+  border-left: 3px solid var(--warning);
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.08), var(--bg-elevated) 30%);
+}
+
+.feed-item-insufficient_evidence {
+  border-left: 3px solid var(--border-strong);
+}
+
+.assessment-badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+
+.assessment-likely_suspicious {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.assessment-needs_review {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.assessment-insufficient_evidence {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-secondary);
+}
+
+.assessment-box {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(11, 15, 23, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.assessment-box-likely_suspicious {
+  border-color: rgba(248, 113, 113, 0.32);
+}
+
+.assessment-box-needs_review {
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+.assessment-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.assessment-confidence {
+  color: var(--text-secondary);
+}
+
+.assessment-reason {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.assessment-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.signal-chip {
+  font-size: 0.69rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.assessment-limitation {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.assessment-limitation summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.assessment-limitation p {
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
 @media (max-width: 1024px) {
   .metrics-section {
     grid-template-columns: 1fr;

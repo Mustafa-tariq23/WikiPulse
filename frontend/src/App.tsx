@@ -1,6 +1,7 @@
 import { Header } from './components/Header'
 import { LiveFeed } from './components/LiveFeed'
 import { MetricsPanel } from './components/MetricsPanel'
+import { PulseSummaryCard } from './components/PulseSummaryCard'
 import { TopPagesCard } from './components/TopPagesCard'
 import { useWikiPulse } from './hooks/useWikiPulse'
 
@@ -17,6 +18,8 @@ export default function App() {
     selectedWiki,
     setWikiFilter,
     reconnectCount,
+    summary,
+    vandalismAssessments,
   } = useWikiPulse({ maxEdits: MAX_FEED_ITEMS })
 
   return (
@@ -38,6 +41,8 @@ export default function App() {
           activeWikisCount={activeWikis.length}
         />
 
+        <PulseSummaryCard summary={summary} />
+
         <div className="content-grid">
           <TopPagesCard
             topPages={stats?.top_pages ?? []}
@@ -47,6 +52,7 @@ export default function App() {
             edits={edits}
             selectedWiki={selectedWiki}
             maxEdits={MAX_FEED_ITEMS}
+            vandalismAssessments={vandalismAssessments}
           />
         </div>
       </main>

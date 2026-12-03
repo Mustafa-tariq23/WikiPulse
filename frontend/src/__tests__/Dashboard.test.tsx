@@ -4,8 +4,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { Header } from '../components/Header'
 import { LiveFeed } from '../components/LiveFeed'
 import { MetricsPanel } from '../components/MetricsPanel'
+import { PulseSummaryCard } from '../components/PulseSummaryCard'
 import { TopPagesCard } from '../components/TopPagesCard'
-import type { NormalizedEdit, StatsSnapshot } from '../types/events'
+import type {
+  NormalizedEdit,
+  PulseSummary,
+  StatsSnapshot,
+  VandalismAssessment,
+} from '../types/events'
 
 function makeEdit(overrides: Partial<NormalizedEdit> = {}): NormalizedEdit {
   return {
@@ -147,5 +153,110 @@ describe('Dashboard components', () => {
     expect(
       screen.getByText('<img src=x onerror=alert("xss")> Minor formatting changes.'),
     ).toBeInTheDocument()
+  })
+
+  it('renders PulseSummaryCard initial state and all four backend statuses', () => {
+    const baseSummary: PulseSummary = {
+      text: 'Activity is concentrated on Artificial intelligence.',
+      generated_at: 1794996050,
+      status: 'ready',
+      scope: 'global',
+      window_minutes: 5,
+      edits_per_minute: 34,
+      edits_last_5m: 120,
+      error: null,
+    }
+
+    const { rerender } = render(<PulseSummaryCard summary={null} />)
+    expect(screen.getByTestId('pulse-summary-status')).toHaveTextContent('Pending')
+    expect(screen.getByTestId('pulse-summary-text')).toHaveTextContent(
+      'Waiting for the backend to publish an AI activity summary.',
+    )
+
+    rerender(<PulseSummaryCard summary={baseSummary} />)
+    expect(screen.getByTestId('pulse-summary-status')).toHaveTextContent('AI Active')
+    expect(screen.getByTestId('pulse-summary-text')).toHaveTextContent(
+      'Activity is concentrated on Artificial intelligence.',
+    )
+    expect(screen.getByText('Global EPM: 34')).toBeInTheDocument()
+    expect(screen.getByText('Global 5m edits: 120')).toBeInTheDocument()
+
+    rerender(<PulseSummaryCard summary={{ ...baseSummary, status: 'unavailable' }} />)
+    expect(screen.getByTestId('pulse-summary-status')).toHaveTextContent('AI Unavailable')
+    expect(screen.getByTestId('pulse-summary-text')).toHaveTextContent('not configured')
+
+    rerender(<PulseSummaryCard summary={{ ...baseSummary, status: 'empty' }} />)
+    expect(screen.getByTestId('pulse-summary-status')).toHaveTextContent('No Activity')
+    expect(screen.getByTestId('pulse-summary-text')).toHaveTextContent('No recent Wikimedia')
+
+    rerender(<PulseSummaryCard summary={{ ...baseSummary, status: 'error', error: 'LLMTimeoutError' }} />)
+    expect(screen.getByTestId('pulse-summary-status')).toHaveTextContent('Temporarily Unavailable')
+    expect(screen.getByTestId('pulse-summary-text')).toHaveTextContent('temporarily unavailable')
+  })
+
+  it('renders vandalism assessments with labels, confidence, reasons, and leaves ordinary edits unchanged', () => {
+    const edits: NormalizedEdit[] = [
+      makeEdit({ event_id: 'v-1', title: 'Solar energy' }),
+      makeEdit({ event_id: 'v-2', title: 'Mars' }),
+      makeEdit({ event_id: 'v-3', title: 'London' }),
+      makeEdit({ event_id: 'ordinary-1', title: 'Quantum computing' }),
+    ]
+    const assessments: Record<string, VandalismAssessment> = {
+      'v-1': {
+        event_id: 'v-1',
+        wiki: 'enwiki',
+        classification: 'likely_suspicious',
+        confidence: 0.86,
+        reason: 'Near-total page blanking without summary.',
+        signals: ['page_blanking_or_near_blanking'],
+        metadata_limitation: 'Metadata only; diff is unavailable.',
+        assessed_at: 1794996050,
+        source: 'ai',
+      },
+      'v-2': {
+        event_id: 'v-2',
+        wiki: 'enwiki',
+        classification: 'needs_review',
+        confidence: 0.61,
+        reason: 'Large negative byte delta observed.',
+        signals: ['very_large_negative_delta'],
+        metadata_limitation: 'Metadata only; diff is unavailable.',
+        assessed_at: 1794996051,
+        source: 'ai',
+      },
+      'v-3': {
+        event_id: 'v-3',
+        wiki: 'enwiki',
+        classification: 'insufficient_evidence',
+        confidence: 0.3,
+        reason: 'Metadata alone cannot determine intent.',
+        signals: ['unusual_repeated_editing'],
+        metadata_limitation: 'Metadata only; diff is unavailable.',
+        assessed_at: 1794996052,
+        source: 'ai',
+      },
+    }
+
+    render(
+      <LiveFeed
+        edits={edits}
+        selectedWiki={null}
+        maxEdits={200}
+        vandalismAssessments={assessments}
+      />,
+    )
+
+    expect(screen.getByTestId('assessment-badge-v-1')).toHaveTextContent('Likely suspicious · 86%')
+    expect(screen.getByTestId('assessment-badge-v-2')).toHaveTextContent('Needs review · 61%')
+    expect(screen.getByTestId('assessment-badge-v-3')).toHaveTextContent('Insufficient evidence · 30%')
+    expect(screen.getByText('Near-total page blanking without summary.')).toBeInTheDocument()
+    expect(screen.getByText('Large negative byte delta observed.')).toBeInTheDocument()
+    expect(screen.getByText('Metadata alone cannot determine intent.')).toBeInTheDocument()
+    expect(screen.getAllByText('Metadata-only assessment note')).toHaveLength(3)
+
+    // Ordinary unassessed edit has no assessment badge/box and is not labeled "safe"
+    expect(screen.queryByTestId('assessment-badge-ordinary-1')).toBeNull()
+    expect(screen.queryByTestId('assessment-box-ordinary-1')).toBeNull()
+    expect(screen.getByText('Quantum computing')).toBeInTheDocument()
   })
 })

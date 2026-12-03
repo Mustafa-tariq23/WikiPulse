@@ -13,6 +13,38 @@ export type StreamState =
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
+export type PulseSummaryStatus = 'ready' | 'unavailable' | 'empty' | 'error'
+
+export type VandalismClassification =
+  | 'likely_suspicious'
+  | 'needs_review'
+  | 'insufficient_evidence'
+
+export type AssessmentSource = 'ai' | 'heuristic'
+
+export interface PulseSummary {
+  text: string
+  generated_at: number
+  status: PulseSummaryStatus
+  scope: 'global'
+  window_minutes: number
+  edits_per_minute: number
+  edits_last_5m: number
+  error?: string | null
+}
+
+export interface VandalismAssessment {
+  event_id: string
+  wiki: string
+  classification: VandalismClassification
+  confidence: number
+  reason: string
+  signals: string[]
+  metadata_limitation: string
+  assessed_at: number
+  source: AssessmentSource
+}
+
 export interface NormalizedEdit {
   event_id: string
   type: string
@@ -66,6 +98,8 @@ export interface SnapshotPayload {
   active_wikis: string[]
   stream_source: StreamSource
   stream_state: StreamState
+  summary?: PulseSummary | null
+  vandalism_assessments?: Record<string, VandalismAssessment>
 }
 
 export interface StatusPayload {
@@ -78,6 +112,8 @@ export type ServerMessage =
   | { type: 'edit'; data: NormalizedEdit }
   | { type: 'stats'; data: StatsSnapshot }
   | { type: 'status'; data: StatusPayload }
+  | { type: 'summary'; data: PulseSummary }
+  | { type: 'vandalism_update'; data: VandalismAssessment }
 
 export interface SetFilterMessage {
   type: 'set_filter'
@@ -111,6 +147,76 @@ function isStatsSnapshot(value: unknown): value is StatsSnapshot {
   )
 }
 
+const PULSE_SUMMARY_STATUSES: ReadonlySet<string> = new Set([
+  'ready',
+  'unavailable',
+  'empty',
+  'error',
+])
+
+const VANDALISM_CLASSIFICATIONS: ReadonlySet<string> = new Set([
+  'likely_suspicious',
+  'needs_review',
+  'insufficient_evidence',
+])
+
+const ASSESSMENT_SOURCES: ReadonlySet<string> = new Set(['ai', 'heuristic'])
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+export function isPulseSummary(value: unknown): value is PulseSummary {
+  return (
+    isRecord(value) &&
+    typeof value.text === 'string' &&
+    isFiniteNumber(value.generated_at) &&
+    typeof value.status === 'string' &&
+    PULSE_SUMMARY_STATUSES.has(value.status) &&
+    value.scope === 'global' &&
+    isFiniteNumber(value.window_minutes) &&
+    isFiniteNumber(value.edits_per_minute) &&
+    isFiniteNumber(value.edits_last_5m) &&
+    (value.error === undefined || value.error === null || typeof value.error === 'string')
+  )
+}
+
+export function isVandalismAssessment(value: unknown): value is VandalismAssessment {
+  return (
+    isRecord(value) &&
+    typeof value.event_id === 'string' &&
+    value.event_id.length > 0 &&
+    typeof value.wiki === 'string' &&
+    value.wiki.length > 0 &&
+    typeof value.classification === 'string' &&
+    VANDALISM_CLASSIFICATIONS.has(value.classification) &&
+    isFiniteNumber(value.confidence) &&
+    value.confidence >= 0 &&
+    value.confidence <= 1 &&
+    typeof value.reason === 'string' &&
+    isStringArray(value.signals) &&
+    typeof value.metadata_limitation === 'string' &&
+    isFiniteNumber(value.assessed_at) &&
+    typeof value.source === 'string' &&
+    ASSESSMENT_SOURCES.has(value.source)
+  )
+}
+
+function isVandalismAssessmentMap(
+  value: unknown,
+): value is Record<string, VandalismAssessment> {
+  if (!isRecord(value)) {
+    return false
+  }
+  return Object.entries(value).every(
+    ([key, item]) => isVandalismAssessment(item) && item.event_id === key,
+  )
+}
+
 function isSnapshotPayload(value: unknown): value is SnapshotPayload {
   return (
     isRecord(value) &&
@@ -118,7 +224,10 @@ function isSnapshotPayload(value: unknown): value is SnapshotPayload {
     Array.isArray(value.recent_edits) &&
     Array.isArray(value.active_wikis) &&
     typeof value.stream_source === 'string' &&
-    typeof value.stream_state === 'string'
+    typeof value.stream_state === 'string' &&
+    (value.summary === undefined || value.summary === null || isPulseSummary(value.summary)) &&
+    (value.vandalism_assessments === undefined ||
+      isVandalismAssessmentMap(value.vandalism_assessments))
   )
 }
 
@@ -155,6 +264,12 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return isStatsSnapshot(parsed.data) ? { type: 'stats', data: parsed.data } : null
     case 'status':
       return isStatusPayload(parsed.data) ? { type: 'status', data: parsed.data } : null
+    case 'summary':
+      return isPulseSummary(parsed.data) ? { type: 'summary', data: parsed.data } : null
+    case 'vandalism_update':
+      return isVandalismAssessment(parsed.data)
+        ? { type: 'vandalism_update', data: parsed.data }
+        : null
     default:
       return null
   }

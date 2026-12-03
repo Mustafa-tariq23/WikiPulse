@@ -2,7 +2,13 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useWikiPulse } from '../hooks/useWikiPulse'
-import type { NormalizedEdit, SnapshotPayload, StatsSnapshot } from '../types/events'
+import type {
+  NormalizedEdit,
+  PulseSummary,
+  SnapshotPayload,
+  StatsSnapshot,
+  VandalismAssessment,
+} from '../types/events'
 
 class MockWebSocket {
   static OPEN = 1
@@ -95,13 +101,50 @@ function makeStats(epm: number, wikiFilter: string | null = null): StatsSnapshot
   }
 }
 
-function makeSnapshot(edits: NormalizedEdit[], epm: number, wikiFilter: string | null = null): SnapshotPayload {
+function makeSnapshot(
+  edits: NormalizedEdit[],
+  epm: number,
+  wikiFilter: string | null = null,
+  extras: Partial<Pick<SnapshotPayload, 'summary' | 'vandalism_assessments'>> = {},
+): SnapshotPayload {
   return {
     stats: makeStats(epm, wikiFilter),
     recent_edits: edits,
     active_wikis: ['enwiki', 'frwiki'],
     stream_source: 'replay',
     stream_state: 'replaying',
+    ...extras,
+  }
+}
+
+function makeSummary(text: string, status: PulseSummary['status'] = 'ready'): PulseSummary {
+  return {
+    text,
+    generated_at: 1794996050,
+    status,
+    scope: 'global',
+    window_minutes: 5,
+    edits_per_minute: 12,
+    edits_last_5m: 44,
+    error: null,
+  }
+}
+
+function makeAssessment(
+  eventId: string,
+  wiki = 'enwiki',
+  classification: VandalismAssessment['classification'] = 'needs_review',
+): VandalismAssessment {
+  return {
+    event_id: eventId,
+    wiki,
+    classification,
+    confidence: 0.72,
+    reason: 'Large deletion observed in metadata.',
+    signals: ['large_content_deletion'],
+    metadata_limitation: 'Metadata only; article diff unavailable.',
+    assessed_at: 1794996055,
+    source: 'ai',
   }
 }
 
@@ -302,5 +345,79 @@ describe('useWikiPulse', () => {
       vi.advanceTimersByTime(60000)
     })
     expect(MockWebSocket.instances).toHaveLength(4)
+  })
+
+  it('handles global summary, pre-arrival vandalism updates, snapshot restoration, and bounded assessments', () => {
+    const { result } = renderHook(() =>
+      useWikiPulse({ wsUrl: 'ws://localhost:8000/ws', maxEdits: 2 }),
+    )
+    const ws = MockWebSocket.instances[0]
+
+    // Snapshot restores summary and vandalism assessments
+    const snapSummary = makeSummary('Initial global summary.')
+    const snapAssessment = makeAssessment('ev-snap', 'enwiki', 'likely_suspicious')
+    act(() => {
+      ws.emitOpen()
+      ws.emitMessage({
+        type: 'snapshot',
+        data: makeSnapshot([makeEdit('ev-snap')], 12, null, {
+          summary: snapSummary,
+          vandalism_assessments: { 'ev-snap': snapAssessment },
+        }),
+      })
+    })
+    expect(result.current.summary?.text).toBe('Initial global summary.')
+    expect(result.current.vandalismAssessments['ev-snap']?.classification).toBe('likely_suspicious')
+
+    // Assessment arriving BEFORE its corresponding edit is stored by event_id and preserved when edit arrives
+    act(() => {
+      ws.emitMessage({
+        type: 'vandalism_update',
+        data: makeAssessment('ev-early', 'enwiki', 'insufficient_evidence'),
+      })
+    })
+    expect(result.current.vandalismAssessments['ev-early']?.classification).toBe(
+      'insufficient_evidence',
+    )
+
+    act(() => {
+      ws.emitMessage({ type: 'edit', data: makeEdit('ev-early', 'enwiki', 'Solar energy') })
+      ws.emitMessage({ type: 'stats', data: makeStats(20) })
+    })
+    expect(result.current.vandalismAssessments['ev-early']?.classification).toBe(
+      'insufficient_evidence',
+    )
+
+    // Assessment map stays bounded to maxEdits (2): adding a 3rd evicts oldest ('ev-snap')
+    act(() => {
+      ws.emitMessage({
+        type: 'vandalism_update',
+        data: makeAssessment('ev-third', 'enwiki', 'needs_review'),
+      })
+    })
+    expect(Object.keys(result.current.vandalismAssessments)).toEqual(['ev-early', 'ev-third'])
+
+    // Global summary updates and is NOT removed when filtering by wiki
+    act(() => {
+      result.current.setWikiFilter('frwiki')
+      ws.emitMessage({
+        type: 'summary',
+        data: makeSummary('Global summary persists during frwiki filter.'),
+      })
+      ws.emitMessage({
+        type: 'snapshot',
+        data: makeSnapshot([makeEdit('fr-1', 'frwiki')], 5, 'frwiki', {
+          summary: null,
+          vandalism_assessments: {},
+        }),
+      })
+      ws.emitMessage({
+        type: 'summary',
+        data: makeSummary('Global summary while filtered.'),
+      })
+    })
+    expect(result.current.selectedWiki).toBe('frwiki')
+    expect(result.current.summary?.text).toBe('Global summary while filtered.')
+    expect(result.current.vandalismAssessments).toEqual({})
   })
 })
